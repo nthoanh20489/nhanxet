@@ -1,0 +1,313 @@
+import React, { useState, useEffect } from 'react';
+// import Papa from 'papaparse'; // Đã loại bỏ thư viện gây lỗi
+import { Search, Loader2, BookOpen, User, Calendar, FileText, RefreshCw, Database, X } from 'lucide-react';
+
+const GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT8q_UXmsLm2tnvcikXy3P1R4djEC8VPowZDwERMMZj7-_mf86SFTPM24QvnPTDYZoH_FUIW0_5Y4B8/pub?output=csv";
+
+// Hàm tự viết để phân tích CSV (thay thế PapaParse)
+const parseCSV = (text) => {
+  const rows = [];
+  let currentRow = [];
+  let currentField = '';
+  let insideQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const nextChar = text[i + 1];
+
+    if (char === '"') {
+      if (insideQuotes && nextChar === '"') {
+        currentField += '"';
+        i++; 
+      } else {
+        insideQuotes = !insideQuotes;
+      }
+    } else if (char === ',' && !insideQuotes) {
+      currentRow.push(currentField);
+      currentField = '';
+    } else if ((char === '\r' || char === '\n') && !insideQuotes) {
+      if (char === '\r' && nextChar === '\n') i++;
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += char;
+    }
+  }
+  if (currentField || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
+  return rows;
+};
+
+function App() {
+  const [data, setData] = useState([]);
+  const [headers, setHeaders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [lastUpdated, setLastUpdated] = useState(null);
+
+  const fetchData = async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const response = await fetch(GOOGLE_SHEET_CSV_URL);
+      if (!response.ok) {
+        throw new Error('Không thể kết nối tới Google Sheet');
+      }
+      const csvText = await response.text();
+      const rawRows = parseCSV(csvText);
+      
+      if (rawRows.length > 0) {
+        const headers = rawRows[0].map(h => h.trim());
+        const rowData = rawRows.slice(1)
+          .filter(row => row.length === headers.length || row.some(cell => cell.trim() !== ''))
+          .map(row => {
+            const rowObject = {};
+            headers.forEach((header, index) => {
+              rowObject[header] = row[index] || '';
+            });
+            return rowObject;
+          });
+
+        setHeaders(headers);
+        setData(rowData);
+        setLastUpdated(new Date());
+      } else {
+        setError("File không có dữ liệu.");
+      }
+    } catch (err) {
+      console.error("Lỗi tải dữ liệu:", err);
+      setError("Không thể tải dữ liệu. Vui lòng kiểm tra kết nối mạng.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  // Lọc dữ liệu: CHỈ HIỆN KHI NHẬP CHÍNH XÁC
+  const filteredData = data.filter((row) => {
+    if (!searchTerm.trim()) return false;
+    const term = searchTerm.toLowerCase().trim();
+    const nameHeader = headers.find(h => h.toLowerCase().includes('tên') || h.toLowerCase().includes('name'));
+    
+    if (nameHeader) {
+      const cellValue = String(row[nameHeader]).toLowerCase().trim();
+      return cellValue === term;
+    }
+
+    return Object.values(row).some(value => 
+      String(value).toLowerCase().trim() === term
+    );
+  });
+
+  const getIconForHeader = (headerName) => {
+    const h = headerName ? headerName.toLowerCase() : '';
+    if (h.includes('tên') || h.includes('sinh') || h.includes('name')) return <User size={16} className="text-blue-500" />;
+    if (h.includes('ngày') || h.includes('date') || h.includes('buổi')) return <Calendar size={16} className="text-green-500" />;
+    if (h.includes('nhận xét') || h.includes('nội dung') || h.includes('bài')) return <FileText size={16} className="text-orange-500" />;
+    return <BookOpen size={16} className="text-slate-400" />;
+  };
+
+  const getMainTitle = (row) => {
+    if (headers.length === 0) return "Chi tiết";
+    const nameHeader = headers.find(h => h.toLowerCase().includes('tên') || h.toLowerCase().includes('name'));
+    if (nameHeader) return row[nameHeader];
+    return row[headers[0]];
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans selection:bg-blue-100 pb-10">
+      {/* Header - Mobile Optimized with Blur Effect */}
+      <header className="bg-white/90 backdrop-blur-md shadow-sm sticky top-0 z-20 border-b border-slate-200 transition-all">
+        <div className="max-w-xl mx-auto px-4 py-3 flex flex-col gap-3">
+          
+          {/* Logo Area - Compact */}
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <div className="bg-blue-600 p-1.5 rounded-lg text-white shadow-lg shadow-blue-200">
+              <Database size={18} />
+            </div>
+            <h1 className="text-lg font-bold text-slate-800 tracking-tight">Tra Cứu Học Tập</h1>
+          </div>
+          
+          {/* Search Area - Optimized for Touch */}
+          <div className="relative group w-full">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+              <Search size={20} className="text-slate-400 group-focus-within:text-blue-500 transition-colors" />
+            </div>
+            <input
+              type="text"
+              placeholder="Nhập chính xác họ và tên..."
+              // text-base prevents iOS zoom on focus
+              className="block w-full pl-11 pr-10 py-3 bg-slate-100 border-2 border-transparent focus:border-blue-500 rounded-2xl text-base outline-none transition-all shadow-sm focus:bg-white focus:shadow-md placeholder:text-slate-400 font-medium"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              inputMode="search"
+            />
+            {searchTerm && (
+              <button 
+                onClick={() => setSearchTerm('')}
+                className="absolute inset-y-0 right-0 pr-2 flex items-center"
+              >
+                <div className="p-1 bg-slate-200 rounded-full hover:bg-slate-300 text-slate-500 transition-colors">
+                  <X size={14} strokeWidth={3} />
+                </div>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-xl mx-auto px-4 py-4 sm:py-6">
+        
+        {/* Stats & Tools Bar */}
+        <div className="flex justify-between items-center mb-5 px-1">
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+            {loading ? 'Đang tải...' : (searchTerm ? 'Kết quả tra cứu' : 'Hướng dẫn')}
+          </p>
+          <button 
+            onClick={fetchData} 
+            disabled={loading}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-blue-600 shadow-sm active:scale-95 transition-all hover:bg-blue-50 disabled:opacity-50 disabled:active:scale-100"
+          >
+            <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+            {loading ? 'Đang tải' : 'Cập nhật'}
+          </button>
+        </div>
+
+        {/* Loading State */}
+        {loading && (
+          <div className="flex flex-col items-center justify-center py-16 text-slate-400">
+            <Loader2 size={40} className="animate-spin mb-4 text-blue-500" />
+            <p className="text-sm">Đang đồng bộ dữ liệu...</p>
+          </div>
+        )}
+
+        {/* Error State */}
+        {!loading && error && (
+          <div className="bg-red-50 border border-red-100 p-4 rounded-2xl shadow-sm mb-4">
+            <div className="flex gap-3">
+              <div className="text-red-500 mt-0.5">⚠️</div>
+              <div>
+                <h3 className="text-sm font-bold text-red-700">Lỗi kết nối</h3>
+                <p className="text-xs text-red-600 mt-1 leading-relaxed">{error}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* State 1: Chưa nhập gì (Hiển thị hướng dẫn) */}
+        {!loading && !error && !searchTerm && (
+          <div className="text-center py-12 px-6 bg-white rounded-3xl border border-slate-100 shadow-sm">
+            <div className="bg-blue-50 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-inner">
+              <Search size={28} className="text-blue-600" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-800 mb-2">Tra cứu điểm số</h3>
+            <p className="text-sm text-slate-500 leading-relaxed">
+              Nhập <b>chính xác họ và tên</b> của học sinh vào ô tìm kiếm phía trên để xem kết quả chi tiết.
+            </p>
+          </div>
+        )}
+
+        {/* State 2: Đã nhập nhưng không thấy */}
+        {!loading && !error && searchTerm && filteredData.length === 0 && (
+          <div className="text-center py-12 px-6 bg-white rounded-3xl border border-slate-100 shadow-sm">
+            <div className="bg-slate-100 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <User size={28} className="text-slate-400" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-800 mb-2">Không tìm thấy</h3>
+            <p className="text-sm text-slate-500">
+              Không có dữ liệu cho "<strong>{searchTerm}</strong>"
+            </p>
+            <div className="mt-4 inline-block bg-yellow-50 text-yellow-800 text-xs px-3 py-2 rounded-lg border border-yellow-100">
+              💡 Gợi ý: Kiểm tra lại dấu và chính tả
+            </div>
+          </div>
+        )}
+
+        {/* Data Grid - Mobile Optimized Cards */}
+        {!loading && !error && filteredData.length > 0 && (
+          <div className="flex flex-col gap-4">
+            {filteredData.map((row, index) => (
+              <div 
+                key={index} 
+                className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col"
+              >
+                {/* Card Header */}
+                <div className="bg-gradient-to-r from-blue-50/80 to-white px-5 py-4 border-b border-blue-100/50">
+                  <div className="flex items-start gap-3">
+                    <div className="bg-white p-2 rounded-full shadow-sm border border-blue-100 text-blue-600 mt-0.5">
+                      <User size={20} />
+                    </div>
+                    <div>
+                       <h3 className="font-bold text-slate-800 text-lg leading-tight">
+                        {getMainTitle(row)}
+                      </h3>
+                      <p className="text-xs text-slate-400 font-medium mt-1">Hồ sơ học tập</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card Body */}
+                <div className="p-5 space-y-4">
+                  {headers.map((header) => {
+                    if (!row[header]) return null;
+                    
+                    // Logic hiển thị đặc biệt cho các trường quan trọng
+                    const isNote = header.toLowerCase().includes('nhận xét') || header.toLowerCase().includes('nội dung');
+                    
+                    return (
+                      <div key={header} className={`${isNote ? 'bg-slate-50 p-3 rounded-xl border border-slate-100' : ''}`}>
+                        <div className="flex items-center gap-2 mb-1.5">
+                          {getIconForHeader(header)}
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            {header}
+                          </span>
+                        </div>
+                        <div className={`text-sm text-slate-700 leading-relaxed break-words ${isNote ? '' : 'pl-6'}`}>
+                           {row[header].split('\n').map((line, i) => (
+                             <React.Fragment key={i}>
+                               {line}
+                               {i < row[header].split('\n').length - 1 && <br />}
+                             </React.Fragment>
+                           ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            
+            <div className="text-center mt-4">
+              <p className="text-xs text-slate-400">Đã hiển thị hết kết quả</p>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Footer */}
+      <footer className="mt-auto py-6 text-center">
+         <div className="inline-flex items-center justify-center px-4 py-1 bg-slate-100 rounded-full mb-2">
+            <span className="w-2 h-2 rounded-full bg-green-500 mr-2 animate-pulse"></span>
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Hệ thống sẵn sàng</span>
+         </div>
+         {lastUpdated && (
+           <p className="text-[10px] text-slate-400">
+             Cập nhật: {lastUpdated.toLocaleTimeString('vi-VN')}
+           </p>
+         )}
+      </footer>
+    </div>
+  );
+}
+
+export default App;
